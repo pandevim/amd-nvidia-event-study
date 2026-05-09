@@ -82,6 +82,11 @@ point_forecasts, experimental_quantile_forecasts = tfm.forecast(
 # experimental_quantile_forecasts: (n_series, HORIZON, n_quantiles) — quantiles include 0.1, 0.2, ..., 0.9
 
 # --- Score per event ------------------------------------------------------
+# Saves two CSVs:
+#   phase4e_timesfm_per_event.csv    — one row per event with summary metrics (unchanged)
+#   phase4e_timesfm_per_step.csv     — one row per (event, step) with per-step
+#                                       quantiles for the expanding-cone fan chart
+per_step_rows = []
 for i, meta in enumerate(metadata):
     pred = np.asarray(point_forecasts[i])[:meta["h_used"]]
     q = np.asarray(experimental_quantile_forecasts[i])[:meta["h_used"]]  # (h, 9)
@@ -109,8 +114,29 @@ for i, meta in enumerate(metadata):
                  "cum_lo_pct": cum_lo, "cum_hi_pct": cum_hi,
                  "actual_in_band": int(cum_actual >= cum_lo and cum_actual <= cum_hi)})
 
+    # Per-step series for the fan chart. Cumulate the per-step quantiles
+    # (this approximates an expanding cone — true joint cumulative quantiles
+    # would require sample paths, which the API doesn't expose here).
+    cum_actual_path = np.cumsum(actual) * 100
+    cum_pred_path = np.cumsum(pred) * 100
+    cum_q05_path = np.cumsum(q05) * 100
+    cum_q95_path = np.cumsum(q95) * 100
+    for t in range(meta["h_used"]):
+        per_step_rows.append({
+            "event_date": meta["event_date"],
+            "event_name": meta["event_name"],
+            "step": t + 1,
+            "actual_cum_pct": float(cum_actual_path[t]),
+            "median_cum_pct": float(cum_pred_path[t]),
+            "q05_cum_pct": float(cum_q05_path[t]),
+            "q95_cum_pct": float(cum_q95_path[t]),
+        })
+
 df = pd.DataFrame(rows)
 df.to_csv("phase4e_timesfm_per_event.csv", index=False)
+
+per_step_df = pd.DataFrame(per_step_rows)
+per_step_df.to_csv("phase4e_timesfm_per_step.csv", index=False)
 
 print("# Phase 4e — TimesFM Zero-Shot Forecast")
 print()
@@ -134,6 +160,7 @@ print(f"- Mean MASE: **{df['MASE_vs_zero'].mean():.3f}**")
 print(f"- Mean 80% coverage: **{df['coverage_80pct'].mean():.0%}**")
 print(f"- Cumulative-return point inside 80% band: **{df['actual_in_band'].sum()}/{len(df)}**")
 
-# Download the CSV back to local
+# Download both CSVs back to local
 from google.colab import files
 files.download("phase4e_timesfm_per_event.csv")
+files.download("phase4e_timesfm_per_step.csv")
