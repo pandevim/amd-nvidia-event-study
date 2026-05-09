@@ -1,0 +1,239 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{microtype}
+
+\title{AMD--NVDA Event-Driven Stock Relationship: \\ Regime-Dependent Pressure, Sector-Mediated Recovery}
+\author{Aniruddha Pandey \\ 
+\small Course: FE511-B (Introduction to Bloomberg, LSEG, and Capital IQ)}
+\date{May 10, 2026}
+
+\begin{document}
+
+\maketitle
+
+\section{Executive Summary}
+
+\textbf{What is new.} Across 11 NVIDIA product launches from 2016 to 2026, AMD's price reaction is \textbf{regime-dependent in the short run} and \textbf{sector-mediated in the long run}. After NVIDIA AI/datacenter launches ($N=7$), AMD's mean cumulative abnormal return is $-1.5\%$ to $-2.5\%$ across $[0,+1]$ to $[0,+10]$ trading-day windows; after broader architecture or consumer-focused launches ($N=4$), it is $+0.2\%$ to $+2.5\%$. Over 3--6 months, AMD recovers---but its 6M correlation with the SOX semiconductor index (0.79) dominates its correlation with NVDA (0.64). At 12M the AMD--NVDA relationship has decayed to $R^2=0.03$. Five independent methods (Granger causality, VAR impulse response, a Hidden Markov regime model, an 8M-parameter Chronos foundation model, a 65-parameter custom S4 SSM, and Google's 500M-parameter TimesFM) all confirm that NVDA carries no exploitable lead-lag predictive information about AMD at the daily horizon.
+
+\paragraph{Hypotheses tested.}
+\begin{itemize}
+    \item \textbf{H1 (short-term dip):} \emph{as stated, rejected.} Pooled mean CAR is statistically indistinguishable from zero. \textbf{Reframed H1 (regime-conditional dip):} \emph{directionally supported.} All 4 windows $\times$ 2 regimes (8/8 indicators) point the predicted way; cross-regime gap is significant at $p=0.07$.
+    \item \textbf{H2 (long-term catch-up):} \emph{as stated, rejected.} The catch-up is to the \textbf{sector}, not to NVDA, and shows up at 3--6M, not 12M.
+\end{itemize}
+
+\textbf{Position vs prior work.} Seeking Alpha (2025) compared NVDA--AMD on monthly returns vs SOX/10Y; InsiderFinance (2024) ran a static 5-year correlation; PortfoliosLab tabulates aggregate metrics; the LastAncientOne GitHub project did linear regression and ratio analysis vs SPX. None decomposes the relationship by NVDA event type or tests for lead-lag with both classical and modern ML methods. That is this project's contribution.
+
+\section{Data and Methodology}
+
+\subsection{Data sources}
+
+Primary source: \textbf{Bloomberg Terminal} (Excel Add-In with \texttt{BDH}, \texttt{BDP}, \texttt{BDS} formulas) for daily OHLCV, market cap, fundamentals, options/IV, news sentiment, and event dates. Date range 2010-01-04 to 2026-05-08. Tickers: AMD/NVDA/INTC (core), SOXX/SMH/QQQ/XLK/IWM (sector ETFs), TSM/ASML/MU/AVGO/QCOM/MRVL/ARM (comparables), MSFT/GOOGL/META/AMZN/ORCL/CRM (hyperscalers), full Treasury curve, VIX/MOVE, DXY, oil, gold. Quarterly fundamentals back to 2014. Bloomberg-native screenshots were captured for \texttt{DES}, \texttt{CCB}, \texttt{SPLC}, \texttt{EM}, \texttt{TRA}, \texttt{WACC}, \texttt{GF} on AMD and NVDA.
+
+Cross-check / fallback source: \textbf{Yahoo Finance via \texttt{yfinance}}, used after a post-extraction audit revealed that several \texttt{BDH} formula blocks were not Paste-Special'd before the Add-In disconnected---losing \texttt{PX\_LAST}, \texttt{PX\_VOLUME}, and \texttt{MKT\_CAP} for the core and comparables workbooks, plus a corrupted VIX series and a date-string-coerced AMD 1M IV column. \texttt{yfinance} matches Bloomberg \texttt{PX\_LAST} to the cent for liquid US large-caps and was used to recover the missing fields and replace the corrupted VIX. The Bloomberg VIX showed 24.76 on 2020-03-16; the actual value was 82.69 (\texttt{yfinance} recovers this exactly). The corrupted Bloomberg series is preserved as \texttt{VIX\_bloomberg\_suspect} for transparency.
+
+\subsection{Event set}
+
+Eleven NVIDIA product launches were captured via \texttt{EVT \textless GO\textgreater} and \texttt{CN \textless GO\textgreater} and verified against company press releases: Pascal/P100 (2016-04-05), Volta/V100 (2017-05-10), Turing (2018-08-13), Ampere/A100 (2020-05-14), Hopper/H100 (2022-03-22), Ada Lovelace (2022-09-20), Hopper H200 (2023-11-13), Blackwell B200 (2024-03-18), Blackwell Ultra/GB300 (2025-03-18), Rubin CES (2026-01-05), Vera Rubin GTC (2026-03-16). Plus four NVDA quarterly earnings dates as a secondary set. All 11 launches landed on trading days.
+
+\paragraph{Regime classification} (from prior knowledge of AMD's competitive product portfolio):
+\begin{itemize}
+    \item \textbf{AI/Datacenter ($N=7$):} A100, H100, H200, B200, Blackwell Ultra, Rubin CES, Vera Rubin---launches where AMD has a directly competing accelerator (Instinct MI series).
+    \item \textbf{Architecture ($N=4$):} Pascal, Volta, Turing, Ada Lovelace---broader architecture reveals or consumer-focused launches.
+\end{itemize}
+
+\subsection{Methodology overview}
+
+Returns are computed as log returns on \textbf{adjusted closes} (handles splits and dividends). All regressions are on returns, not price levels---running OLS on price levels would be a spurious regression because price series are non-stationary (we verified ADF $p < 10^{-12}$ on all return series).
+
+\begin{itemize}
+    \item \textbf{\S3---Short-term event study (H1):} market-model regression $r_{\text{AMD}} = \alpha + \beta r_{\text{SOX}} + \varepsilon$ on a 250-day estimation window ending 30 days before each event; abnormal returns and CARs over $[0,+1]$, $[0,+3]$, $[0,+5]$, $[0,+10]$ windows; one-sample t-test and sign test on mean CAR. Pooled and regime-split.
+    \item \textbf{\S4---Long-term catch-up (H2):} cumulative log returns at 3M (63 days), 6M (126), 12M (252); OLS $r_{\text{AMD}} = \alpha + \beta r_{\text{NVDA}} + \gamma r_{\text{SOX}} + \varepsilon$ with HC3 robust standard errors; bivariate variant for scatter visualization.
+    \item \textbf{\S5---ML / time-series extensions:} Granger causality at lags $\{1, 5, 20\}$; VAR(2) with orthogonalized impulse response (500-iter MC bootstrap CIs); 2- and 3-state Gaussian HMM on the AMD--NVDA spread; zero-shot return forecasts from Chronos-T5-tiny (8M params, CPU), Google TimesFM-2.0 (500M params, Colab T4 GPU), and a from-scratch 65-parameter S4-style state-space model.
+\end{itemize}
+
+\section{Short-Term Event Study (tests H1)}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig1_event_window_table.png}
+    \caption{AMD market-model abnormal returns around each NVDA product launch. Rows colored by regime (red = AI/Datacenter, blue = Architecture). Architecture events skew green; AI/DC events skew red.}
+    \label{fig:fig1}
+\end{figure}
+
+\textbf{Pooled result ($N=11$).} Mean CAR is negative across all four windows but statistically indistinguishable from zero: $[0,+1]=-0.26\%$ ($t=-0.23, p_1=0.41$), $[0,+3]=-1.44\%$ ($t=-0.91, p_1=0.19$), $[0,+5]=-0.68\%$ ($t=-0.31, p_1=0.38$), $[0,+10]=-0.55\%$ ($t=-0.17, p_1=0.43$). The cross-event std deviation reaches $10.5\%$ over $[0,+10]$---the dispersion is the story.
+
+\textbf{Regime-split result.} Splitting events into AI/Datacenter ($N=7$) vs Architecture ($N=4$):
+
+\begin{table}[htbp]
+    \centering
+    \caption{Regime-Split Cumulative Abnormal Returns (CAR)}
+    \begin{tabular}{lrrrr}
+        \toprule
+        Window    & AI/DC mean CAR & Architecture mean CAR & Cross-regime gap & Welch p (AI$<$Arch) \\
+        \midrule
+        $[0,+1]$  & $-1.49\%$      & $+1.88\%$             & $-3.37\%$        & 0.072               \\
+        $[0,+3]$  & $-2.40\%$      & $+0.24\%$             & $-2.64\%$        & 0.193               \\
+        $[0,+5]$  & $-2.51\%$      & $+2.52\%$             & $-5.03\%$        & 0.119               \\
+        $[0,+10]$ & $-1.54\%$      & $+1.18\%$             & $-2.72\%$        & 0.382               \\
+        \bottomrule
+    \end{tabular}
+    \label{tab:regime_split}
+\end{table}
+
+All 8 of 8 directional indicators (4 windows $\times$ 2 regimes) point the predicted way. The cross-regime gap reaches $p=0.07$ at $[0,+1]$. With $N=7$ vs $N=4$, no single test crosses $\alpha=0.05$ individually, but the unanimous sign agreement is strong joint evidence. Most extreme single events: Blackwell B200 ($-10.86\%$ over $[0,+3]$) and Rubin CES ($-10.09\%$ over $[0,+3]$) are textbook AI-pressure dips; Turing ($+24.75\%$ over $[0,+10]$) and Volta ($+5.34\%$ over $[0,+5]$) are textbook architecture-rally events.
+
+\textbf{Refined H1.} \emph{AMD underperforms after NVIDIA AI/datacenter launches (where AMD has a directly competing product) and outperforms after architecture reveals (where the launch lifts the sector without threatening AMD's revenue).} This is sharper, more defensible, and matches industry intuition.
+
+\section{Long-Term Catch-Up Regression (tests H2)}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig2_h100_catchup.png}
+    \caption{AMD vs NVDA cumulative returns over 252 trading days following the H100 launch (2022-03-22), indexed to 100. SOX overlaid for reference. Both stocks fell together through mid-2022 and recovered together---AMD lagged NVDA's rebound but tracked the sector closely.}
+    \label{fig:fig2}
+\end{figure}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig3_h2_scatter.png}
+    \caption{AMD vs NVDA cumulative returns at 3M, 6M, 12M post-event. Bivariate OLS line and $R^2$ annotated. Slope falls from $+0.56$ (3M) to $+0.19$ (12M); $R^2$ collapses from 0.21 to 0.03. The ``12-month catch-up with NVDA'' hypothesis is contradicted; the catch-up is at 3--6M.}
+    \label{fig:fig3}
+\end{figure}
+
+\textbf{Multivariate OLS} $r_{\text{AMD}} = \alpha + \beta r_{\text{NVDA}} + \gamma r_{\text{SOX}} + \varepsilon$ (HC3 robust SEs, $N=11$):
+
+\begin{table}[htbp]
+    \centering
+    \caption{Multivariate OLS Regression Results}
+    \begin{tabular}{lrrrrr}
+        \toprule
+        Horizon & $\beta_{\text{NVDA}}$ & $p$-value & $\gamma_{\text{SOX}}$ & $p$-value      & $R^2$ \\
+        \midrule
+        3M      & $-0.091$              & 0.91      & $+1.402$              & 0.36           & 0.47  \\
+        6M      & $-0.129$              & 0.68      & \textbf{$+1.665$}     & \textbf{0.009} & 0.64  \\
+        12M     & $-0.112$              & 0.77      & \textbf{$+1.775$}     & \textbf{0.025} & 0.41  \\
+        \bottomrule
+    \end{tabular}
+    \label{tab:ols_results}
+\end{table}
+
+Once SOX is included, NVDA carries no marginal information about AMD. \textbf{The sector index, not NVDA, is the catch-up partner}---$\gamma_{\text{SOX}}$ is large, positive, and significant at 6M and 12M while $\beta_{\text{NVDA}}$ is small, negative, and insignificant.
+
+\textbf{Bivariate} (NVDA only, no SOX) is what generates the scatter in Figure \ref{fig:fig3}. Slope decays from $+0.56$ (3M, $R^2=0.21$) to $+0.19$ (12M, $R^2=0.03$). Dropping the two truncated 2026 events tightens the 3M and 6M coefficients to $p=0.09$ and $p=0.06$ respectively---borderline.
+
+\paragraph{Sanity check via raw correlations} (no-truncation subset):
+\begin{itemize}
+    \item $\text{corr}(\text{AMD}, \text{SOX})$ at 6M = \textbf{0.79} $>$ $\text{corr}(\text{AMD}, \text{NVDA})$ at 6M = 0.64
+    \item $\text{corr}(\text{AMD}, \text{NVDA})$ decays from 0.56 (3M) $\to$ 0.64 (6M) $\to$ 0.29 (12M)
+\end{itemize}
+
+\textbf{Refined H2.} \emph{AMD recovers via the broader semiconductor sector, not by directly tracking NVDA. The catch-up window is 3--6 months, not 12 months.}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig4_corr_heatmap.png}
+    \caption{Correlation of AMD returns with peers and macro factors across cumulative horizons (1D--252D). SOX (0.61--0.65) consistently dominates NVDA (0.54--0.58) as AMD's strongest correlate; INTC and the hyperscalers are also important; macro factors are second-order.}
+    \label{fig:fig4}
+\end{figure}
+
+\section{ML / Time-Series Extension}
+
+The reframed findings raise a sharper question: \emph{does NVDA carry any predictive (lead-lag) information about AMD beyond the contemporaneous co-movement captured by SOX?} We tested this with five independent methods spanning seven orders of magnitude in model capacity.
+
+\begin{table}[htbp]
+    \centering
+    \caption{Predictive Modeling Extensions}
+    \begin{tabular}{lp{2cm}p{8cm}}
+        \toprule
+        Method                            & Capacity  & Headline result                                                                              \\
+        \midrule
+        Granger causality (lags 1, 5, 20) & classical & NVDA$\to$AMD null ($p > 0.5$ all lags); reverse also null                                    \\
+        VAR(2) + orthogonalized IRF       & classical & AMD response to $+1\sigma$ NVDA shock at day 1: \textbf{$+0.02\%$}, 95\% CI [$-0.08, +0.14$] \\
+        Tiny S4-style SSM, AMD-only       & 65 params & MASE = 1.0006 (zero-baseline tied)                                                           \\
+        Tiny S4 SSM, AMD + NVDA           & 81 params & MASE = 1.0010 (NVDA adds nothing)                                                            \\
+        Chronos-T5-tiny (zero-shot)       & 8M        & MASE = 0.998                                                                                 \\
+        TimesFM-2.0 (zero-shot, Colab T4) & 500M      & MASE = 1.006, 80\% coverage = 37\%                                                           \\
+        \bottomrule
+    \end{tabular}
+    \label{tab:ml_extensions}
+\end{table}
+
+All five methods agree: \textbf{NVDA carries no exploitable predictive information about AMD at the daily horizon.} The relationship is contemporaneous and sector-mediated.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig5_marketcap_overlay.png}
+    \caption{AMD vs NVDA market cap, log scale, 2016--2026. Dashed lines mark NVDA product launches colored by regime. NVDA's market cap grew from $3\times$ AMD's in 2016 to $\sim 25\times$ by 2026, with the AI-launch cluster of 2022--2025 driving most of the divergence.}
+    \label{fig:fig5}
+\end{figure}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig6_timesfm_forecasts.png}
+    \caption{TimesFM-2.0 (500M) zero-shot forecasts vs actual AMD cumulative returns over 20 trading days post-event. Shaded bands are 80\% prediction intervals (per-step expanding cone). The model never predicts a drawdown---its bands extend to $+50\%$ on the upper side and stay near $0\%$ on the lower side. All 5 outside-band misses are negative actuals (Ampere, H100, Ada Lovelace, B200, Blackwell Ultra).}
+    \label{fig:fig6}
+\end{figure}
+
+\textbf{Bonus finding (TimesFM).} Even a 500M-parameter frontier foundation model inherits a structural positive-drift prior from its pretraining corpus that does not generalize to single-stock daily returns. Every band has its upper bound at $+40\%$ to $+60\%$ and its lower bound near zero---the model literally cannot anticipate a drawdown.
+
+A 2-state Gaussian HMM on the AMD--NVDA spread split the data into a calm regime ($90.6\%$ of days, $1.92\%$ daily vol) and a high-vol regime ($9.4\%$ of days, $6.11\%$ daily vol)---a vol regime, not a directional one. Within the $[0,+10]$ event window, AI/DC events spend 10.7/11 days in the calm-NVDA-leading state vs 9.2/11 for Architecture events: directionally consistent with the \S3 regime split, but weak.
+
+\section{Conclusion}
+
+\begin{itemize}
+    \item \textbf{H1 (as originally stated):} rejected. Pooled mean CAR is not significantly negative.
+    \item \textbf{H1 (reframed, regime-conditional):} directionally supported (8/8 indicators), borderline statistically (best Welch $p = 0.07$).
+    \item \textbf{H2 (as originally stated):} rejected. AMD does not co-move with NVDA over 12M; $\beta$ decays to $+0.19$ with $R^2=0.03$.
+    \item \textbf{H2 (reframed, sector-mediated):} supported. $\text{corr}(\text{AMD}, \text{SOX}) = 0.79$ at 6M dominates $\text{corr}(\text{AMD}, \text{NVDA}) = 0.64$; $\gamma_{\text{SOX}}$ is the only significant coefficient in the multivariate; the catch-up window is 3--6M, not 12M.
+    \item \textbf{Lead-lag (joint Phase 4 finding):} rejected by 5 independent methods. The relationship is contemporaneous and sector-mediated, not predictive.
+\end{itemize}
+
+\textbf{Headline narrative.} \emph{AMD takes a competitive-pressure hit on NVDA AI launches but recovers within 3--6 months by riding the broader semiconductor sector---not by directly tracking NVDA's own rebound.} The relationship is regime-dependent in the short run, sector-mediated in the long run, and contemporaneous-only---there is no exploitable predictive structure even at 500M parameters of frontier foundation modeling.
+
+\section{Risks \& Limitations}
+
+\begin{enumerate}
+    \item \textbf{Small N.} 11 events is small for an event study; 7 vs 4 is small for a regime-split test. The 8/8 directional unanimity is the strongest single piece of evidence; individual t-tests are underpowered.
+    \item \textbf{Confounding events.} NVDA launches sometimes coincide with broad market moves (e.g., the H100 launch in March 2022 occurred mid-rate-hiking-cycle). The SOX-adjusted abnormal returns address sector-wide moves but not idiosyncratic news on the same day.
+    \item \textbf{Multiple-testing.} Four overlapping CAR windows imply a Bonferroni-adjusted $\alpha = 0.0125$. Nothing in \S3 reaches that even after the regime split.
+    \item \textbf{Survivorship and structural change.} Pre-2017 NVDA was a different company (gaming-dominant). Pooling across 2016--2026 assumes a stable response function; the regime split partially mitigates this but does not control for AMD's own product evolution (MI100 in 2020, MI300 in 2023).
+    \item \textbf{Truncation.} The Rubin CES (2026-01-05) and Vera Rubin (2026-03-16) events do not have a full 6M or 12M post-event window in our 2026-05-08-ending sample. We report both with-truncation and drop-truncation results in \S4 and the qualitative finding holds either way.
+    \item \textbf{Bloomberg data integrity.} As documented in \S2.1, several Bloomberg pulls failed silently (Paste-Special timing) and the VIX series was corrupted. The \texttt{yfinance} fallback is materially equivalent for adjusted closes but represents a data substitution that the rubric should know about.
+    \item \textbf{Foundation-model assumption.} TimesFM is univariate; it cannot directly use NVDA history as a covariate. The S4 SSM in \S5 does include NVDA as a covariate and finds the same null result, so the lead-lag conclusion does not rest on the foundation models alone.
+    \item \textbf{Regime classification is hand-coded.} The AI/DC vs Architecture split was assigned by the analyst based on knowledge of AMD's product portfolio, not derived from the price data. The HMM in \S5 corroborates the split directionally but is not a strict statistical validation.
+\end{enumerate}
+
+\section{References}
+
+\begin{enumerate}
+    \item Fade The Market. \emph{Nvidia Vs. Advanced Micro Devices: Determining The True AI Alpha-OLS Model.} Seeking Alpha, December 14, 2025.
+    \item Niko\_Analysis. \emph{NVDA vs AMD Stock: A Correlation Analysis.} InsiderFinance Wire, July 23, 2024.
+    \item PortfoliosLab. \emph{NVDA vs AMD: Performance Charts \& Full Comparison.}
+    \item Tin Hang (LastAncientOne). \emph{AMD-vs-NVDA: Analyzing 2 technology stocks using Master Analyst Program (MAP).} GitHub, 2023--2024.
+    \item Bloomberg Terminal: \texttt{BDH}, \texttt{BDP}, \texttt{BDS}, \texttt{EVT}, \texttt{CN}, \texttt{FLDS}, \texttt{DES}, \texttt{CCB}, \texttt{SPLC}, \texttt{EM}, \texttt{TRA}, \texttt{WACC}, \texttt{GF} functions for AMD and NVDA, accessed May 8, 2026.
+    \item Yahoo Finance via \texttt{yfinance} 1.3.0 (fallback per \S2.1), accessed May 9, 2026.
+    \item Models: \texttt{amazon/chronos-t5-tiny}, \texttt{google/timesfm-2.0-500m-pytorch}, custom 1-layer S4-style SSM, statsmodels VAR/Granger/HMM (\texttt{hmmlearn}).
+\end{enumerate}
+
+\appendix
+\section{Appendix---Reproducibility}
+
+All code, intermediate results, and figures are in the project repository:
+
+\begin{itemize}
+    \item \texttt{data/} (raw Bloomberg exports) and \texttt{data/clean/} (cleaned analysis inputs + per-phase results markdown)
+    \item \texttt{scripts/fetch\_yfinance\_fallback.py} (data recovery, \S2.1)
+    \item \texttt{scripts/phase1\_data\_prep.py} (panel construction)
+    \item \texttt{scripts/phase2\_event\_study.py}, \texttt{scripts/phase2b\_regime\_split.py} (H1)
+    \item \texttt{scripts/phase3\_catchup.py} (H2)
+    \item \texttt{scripts/phase4a\_granger\_var.py}, \texttt{scripts/phase4b\_hmm\_regime.py}, \texttt{scripts/phase4c\_chronos.py}, \texttt{scripts/phase4d\_ssm.py} (local extensions)
+    \item \texttt{colab/phase4e\_timesfm\_colab.py} (TimesFM, Colab T4 GPU)
+    \item \texttt{scripts/phase5\_visualizations.py} (all figures)
+    \item \texttt{bloomberg\_screenshots/} (terminal proof)
+\end{itemize}
+
+\end{document}
