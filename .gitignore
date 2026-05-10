@@ -1,0 +1,9 @@
+# LaTeX output files
+*.log
+*.aux
+*.out
+*.synctex.gz
+
+# Environment and Tooling
+.claude/
+.venv/
