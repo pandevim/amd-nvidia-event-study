@@ -3,6 +3,7 @@
 *.aux
 *.out
 *.synctex.gz
+*.pdf
 
 # Environment and Tooling
 .claude/
